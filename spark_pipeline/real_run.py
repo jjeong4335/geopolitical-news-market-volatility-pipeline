@@ -42,16 +42,19 @@ def stamps(start: date, days: int):
         yield (t + timedelta(minutes=15 * k)).strftime("%Y%m%d%H%M%S")
 
 
-def fetch_one(stamp: str, raw: Path, base: str) -> tuple[str, str]:
-    out = raw / f"{stamp}.gkg.csv"
+FEEDS = {"english": "gkg.csv", "translation": "translation.gkg.csv"}
+
+
+def fetch_one(stamp: str, raw: Path, base: str, suffix: str = "gkg.csv") -> tuple[str, str]:
+    out = raw / f"{stamp}.{suffix}"
     if out.exists() and out.stat().st_size > 0:
         return stamp, "exists"
-    url = f"{base}/{stamp}.gkg.csv.zip"
+    url = f"{base}/{stamp}.{suffix}.zip"
     for attempt in range(3):
         try:
             with urllib.request.urlopen(url, timeout=120) as r:
                 data = r.read()
-            tmp = raw / f"{stamp}.zip"
+            tmp = raw / f"{stamp}.{suffix}.zip"
             tmp.write_bytes(data)
             with zipfile.ZipFile(tmp) as z:
                 name = z.namelist()[0]
@@ -70,15 +73,27 @@ def fetch_one(stamp: str, raw: Path, base: str) -> tuple[str, str]:
     return stamp, f"failed: {err}"
 
 
-def download(start: date, days: int, raw: Path, base: str = BASE, workers: int = 8) -> dict:
+def download(start: date, days: int, raw: Path, base: str = BASE, workers: int = 8,
+             feeds=("english", "translation")) -> dict:
+    """GDELT 2.0 publishes two GKG streams every 15 minutes: English-language sources and
+    machine-translated non-English sources (65 languages). The BigQuery table holds both."""
     raw.mkdir(parents=True, exist_ok=True)
-    with ThreadPoolExecutor(workers) as ex:
-        res = list(ex.map(lambda s: fetch_one(s, raw, base), stamps(start, days)))
-    status = pd.Series(dict(res))
-    bad = status[~status.isin(["ok", "exists"])]
-    return {"files_expected": int(len(status)), "files_present": int(status.isin(["ok", "exists"]).sum()),
-            "missing_or_failed": bad.to_dict(),
-            "raw_bytes": sum(f.stat().st_size for f in raw.glob("*.gkg.csv"))}
+    out = {"feeds": {}}
+    for feed in feeds:
+        suffix = FEEDS[feed]
+        with ThreadPoolExecutor(workers) as ex:
+            res = list(ex.map(lambda s: fetch_one(s, raw, base, suffix), stamps(start, days)))
+        status = pd.Series(dict(res))
+        bad = status[~status.isin(["ok", "exists"])]
+        files = [f for f in raw.glob(f"*.{suffix}") if feed == "translation" or ".translation." not in f.name]
+        out["feeds"][feed] = {"files_expected": int(len(status)),
+                              "files_present": int(status.isin(["ok", "exists"]).sum()),
+                              "missing_or_failed": bad.to_dict(), "raw_bytes": sum(f.stat().st_size for f in files)}
+    out["files_expected"] = sum(v["files_expected"] for v in out["feeds"].values())
+    out["files_present"] = sum(v["files_present"] for v in out["feeds"].values())
+    out["raw_bytes"] = sum(v["raw_bytes"] for v in out["feeds"].values())
+    out["missing_or_failed"] = {f"{k}:{s}": v for k, f in out["feeds"].items() for s, v in f["missing_or_failed"].items()}
+    return out
 
 
 # ---------------------------------------------------------------- 2. bigquery
@@ -100,15 +115,18 @@ def run_bigquery(project: str, start: date, end: date, max_gb: float) -> tuple[p
     client = bigquery.Client(project=project)
     sql = bigquery_sql(start, end)
     dry = client.query(sql, job_config=bigquery.QueryJobConfig(dry_run=True, use_query_cache=False))
+    dry_bytes = dry.total_bytes_processed
     gb = dry.total_bytes_processed / 1e9
     print(f"BigQuery dry run: {gb:.1f} GB will be processed", flush=True)
     if gb > max_gb:
         raise SystemExit(f"refusing: {gb:.1f} GB > --max-gb {max_gb}")
     t = time.perf_counter()
-    job = client.query(sql, job_config=bigquery.QueryJobConfig(maximum_bytes_billed=int(max_gb * 1e9)))
+    job = client.query(sql, job_config=bigquery.QueryJobConfig(maximum_bytes_billed=int(max_gb * 1e9),
+                                                               use_query_cache=False))
     df = job.result().to_dataframe()
     df["date"] = pd.to_datetime(df["date"]).dt.date
-    return df, {"project": project, "job_id": job.job_id, "bytes_processed": job.total_bytes_processed,
+    return df, {"project": project, "job_id": job.job_id, "dry_run_bytes": dry_bytes,
+                "bytes_processed": job.total_bytes_processed,
                 "bytes_billed": job.total_bytes_billed, "seconds": round(time.perf_counter() - t, 1),
                 "partitions": [str(start - timedelta(days=1)), str(end + timedelta(days=1))]}
 
@@ -124,6 +142,8 @@ def main(argv=None):
     ap.add_argument("--work", default=str(Path.home() / "gdelt_real"))
     ap.add_argument("--driver-memory", default="4g")
     ap.add_argument("--base-url", default=BASE)
+    ap.add_argument("--feeds", default="english,translation",
+                    help="GKG streams to download: english, translation or both (BigQuery holds both)")
     ap.add_argument("--resume", action="store_true",
                     help="reuse the BigQuery result and Spark measurements saved by an earlier run")
     a = ap.parse_args(argv)
@@ -138,7 +158,8 @@ def main(argv=None):
 
     print("1. downloading GKG files", flush=True)
     t = time.perf_counter()
-    out["download"] = {**download(start, a.days, raw, a.base_url), "seconds": round(time.perf_counter() - t, 1)}
+    out["download"] = {**download(start, a.days, raw, a.base_url, feeds=a.feeds.split(",")),
+                       "seconds": round(time.perf_counter() - t, 1)}
     print(json.dumps({k: v for k, v in out["download"].items() if k != "missing_or_failed"}), flush=True)
 
     ckpt = work / "checkpoint.json"
@@ -239,8 +260,10 @@ def _b(n):
 def markdown(o: dict) -> str:
     d, r = o["download"], o["runs"]
     L = ["# Spark GDELT stage on real GKG files", "",
-         f"Days {o['range'][0]} to {o['range'][1]}: {d['files_present']}/{d['files_expected']} fifteen-minute GKG files, "
-         f"{_b(d['raw_bytes'])} of raw text. Spark {o['env'].get('spark')}, {o['env']['machine']}.", "",
+         f"Days {o['range'][0]} to {o['range'][1]}: {d['files_present']}/{d['files_expected']} fifteen-minute GKG files "
+         "(" + ", ".join(f"{k} {v['files_present']}/{v['files_expected']}, {_b(v['raw_bytes'])}"
+                         for k, v in d.get("feeds", {}).items()) + f"), {_b(d['raw_bytes'])} of raw text in all. "
+         f"Spark {o['env'].get('spark')}, {o['env']['machine']}.", "",
          "## Correctness", ""]
     for key, label in (("vs_bigquery", "Spark vs BigQuery (same SQL logic, gkg_partitioned)"),
                        ("vs_duckdb_same_files", "Spark vs DuckDB (same SQL, same downloaded files)")):
@@ -255,7 +278,7 @@ def markdown(o: dict) -> str:
             L.append(f"| {x['date']} | {x['total_events_spark']:,} | {x['total_events_bq']:,} | {x['count_diff_pct']:+.2%} "
                      f"| {x['avg_negative_tone_spark']:.4f} | {x['avg_negative_tone_bq']:.4f} |")
         b = o["bigquery"]
-        L.append(f"\nBigQuery job `{b['job_id']}`: {_b(b['bytes_processed'])} processed, {b['seconds']} s.")
+        L.append(f"\nBigQuery job `{b['job_id']}`: dry run {_b(b.get('dry_run_bytes', 0))}, processed {_b(b['bytes_processed'] or 0)}, {b['seconds']} s.")
     if d["missing_or_failed"]:
         L.append(f"\nFiles not available from the GDELT server: {', '.join(sorted(d['missing_or_failed']))}.")
     L += ["", "## Partition pruning", "",
