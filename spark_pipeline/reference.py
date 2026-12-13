@@ -20,12 +20,16 @@ def bigquery_categories() -> list[tuple[str, str]]:
     return [(cat, rx) for rx, cat in found]
 
 
-def daily_sql(raw_glob: str) -> str:
+def daily_sql(raw_glob: str, real_files: bool = False) -> str:
+    # Real GKG files: lines can run to megabytes (the GCAM block), and a few rows carry
+    # bytes that are not valid UTF-8. latin-1 decodes any byte, and only ASCII fields
+    # (themes, country codes, tone) are used, so the result is unchanged.
+    extra = ", encoding='latin-1', max_line_size=16000000, null_padding=true" if real_files else ""
     cases = "\n".join(f"      WHEN regexp_matches(themes, '{rx}') THEN '{cat}'" for cat, rx in bigquery_categories())
     return f"""
 WITH src AS (
   SELECT column01 AS dt, column07 AS themes, column09 AS locations, column15 AS tone
-  FROM read_csv('{raw_glob}', delim='\\t', header=false, quote='', escape='', all_varchar=true,
+  FROM read_csv('{raw_glob}', delim='\\t', header=false, quote='', escape='', all_varchar=true{extra},
                 columns={{{", ".join(f"'column{i:02d}': 'VARCHAR'" for i in range(27))}}})
 ),
 raw_rows AS (
@@ -58,7 +62,7 @@ ORDER BY date
 """
 
 
-def run(raw_glob: str):
+def run(raw_glob: str, real_files: bool = False):
     import duckdb
 
-    return duckdb.sql(daily_sql(raw_glob)).df()
+    return duckdb.sql(daily_sql(raw_glob, real_files)).df()

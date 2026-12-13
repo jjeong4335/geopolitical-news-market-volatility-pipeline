@@ -4,3 +4,5 @@ duckdb>=1.1          # reference implementation of the BigQuery query, for valid
 pandas>=2,<3         # PySpark does not support pandas 3 yet
 pyarrow
 pytest
+google-cloud-bigquery>=3.25   # spark_pipeline/real_run.py: same-days comparison with BigQuery
+db-dtypes
