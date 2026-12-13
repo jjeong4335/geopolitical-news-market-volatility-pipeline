@@ -124,6 +124,8 @@ def main(argv=None):
     ap.add_argument("--work", default=str(Path.home() / "gdelt_real"))
     ap.add_argument("--driver-memory", default="4g")
     ap.add_argument("--base-url", default=BASE)
+    ap.add_argument("--resume", action="store_true",
+                    help="reuse the BigQuery result and Spark measurements saved by an earlier run")
     a = ap.parse_args(argv)
     start = date.fromisoformat(a.start)
     end = start + timedelta(days=a.days - 1)
@@ -139,60 +141,77 @@ def main(argv=None):
     out["download"] = {**download(start, a.days, raw, a.base_url), "seconds": round(time.perf_counter() - t, 1)}
     print(json.dumps({k: v for k, v in out["download"].items() if k != "missing_or_failed"}), flush=True)
 
+    ckpt = work / "checkpoint.json"
+    resumed = a.resume and ckpt.exists()
     bq = None
-    if a.project:
+    if resumed:
+        saved = json.loads(ckpt.read_text())
+        out.update({k: saved[k] for k in ("bigquery", "etl", "runs", "plans", "raw_vs_parquet_identical", "env")
+                    if k in saved})
+        if (work / "bigquery_daily.csv").exists() and "bigquery" in saved:
+            bq = pd.read_csv(work / "bigquery_daily.csv")
+            bq["date"] = pd.to_datetime(bq["date"]).dt.date
+        print("resuming: BigQuery result and Spark measurements loaded from the previous run", flush=True)
+    elif a.project:
         print("2. BigQuery", flush=True)
         bq, out["bigquery"] = run_bigquery(a.project, start, end, a.max_gb)
         bq.to_csv(work / "bigquery_daily.csv", index=False)
 
-    print("3. Spark", flush=True)
-    from spark_pipeline.benchmark import parquet_column_bytes, timed
+    if not resumed:
+        print("3. Spark", flush=True)
+        from spark_pipeline.benchmark import parquet_column_bytes, timed
 
-    spark = G.spark_session("gdelt-real", **{"spark.driver.memory": a.driver_memory,
-                                             "spark.sql.adaptive.enabled": "true"})
-    spark.sparkContext.setLogLevel("ERROR")
-    out["env"]["spark"] = spark.version
-    in_range = lambda df: df.where((df["day"] >= str(start)) & (df["day"] <= str(end)))  # noqa: E731
-    import shutil
-    if pq.exists():
-        shutil.rmtree(pq)
-    _, m = timed(spark, "etl", lambda: G.etl(spark, str(raw), str(pq)))
-    m["parquet_bytes"] = sum(f.stat().st_size for f in pq.rglob("*.parquet"))
-    out["etl"] = m
+        spark = G.spark_session("gdelt-real", **{"spark.driver.memory": a.driver_memory,
+                                                 "spark.sql.adaptive.enabled": "true"})
+        spark.sparkContext.setLogLevel("ERROR")
+        out["env"]["spark"] = spark.version
+        in_range = lambda df: df.where((df["day"] >= str(start)) & (df["day"] <= str(end)))  # noqa: E731
+        import shutil
+        if pq.exists():
+            shutil.rmtree(pq)
+        _, m = timed(spark, "etl", lambda: G.etl(spark, str(raw), str(pq)))
+        m["parquet_bytes"] = sum(f.stat().st_size for f in pq.rglob("*.parquet"))
+        out["etl"] = m
 
-    runs, res = {}, {}
-    from pyspark.sql import functions as F
+        runs, res = {}, {}
+        from pyspark.sql import functions as F
 
-    def raw_daily(lo):
-        return G.daily(in_range(G.parse(G.read_raw(spark, str(raw)))).where(F.col("day") >= str(lo)))
+        def raw_daily(lo):
+            return G.daily(in_range(G.parse(G.read_raw(spark, str(raw)))).where(F.col("day") >= str(lo)))
 
-    def pq_daily(lo):
-        return G.daily(in_range(spark.read.parquet(str(pq))).where(F.col("day") >= str(lo))
-                       .select("day", "neg", "category"))
+        def pq_daily(lo):
+            return G.daily(in_range(spark.read.parquet(str(pq))).where(F.col("day") >= str(lo))
+                           .select("day", "neg", "category"))
 
-    for name, fn in [("full_period_raw_text", lambda: raw_daily(start).toPandas()),
-                     ("full_period_parquet", lambda: pq_daily(start).toPandas()),
-                     ("recent_days_raw_text", lambda: raw_daily(recent).toPandas()),
-                     ("recent_days_parquet", lambda: pq_daily(recent).toPandas())]:
-        print(f"   {name}", flush=True)
-        res[name], runs[name] = timed(spark, name, fn)
-    for name, lo in (("full_period_parquet", start), ("recent_days_parquet", recent)):
-        runs[name]["spark_ui_input_bytes"] = runs[name]["input_bytes"]
-        runs[name]["input_bytes"] = parquet_column_bytes(pq, ["neg", "category"], lo)
-        runs[name]["files_opened"] = sum(1 for f in pq.rglob("*.parquet")
-                                         if date.fromisoformat(f.parent.name.split("=", 1)[1]) >= lo
-                                         and date.fromisoformat(f.parent.name.split("=", 1)[1]) <= end)
-    for name in ("full_period_raw_text", "recent_days_raw_text"):
-        runs[name]["files_opened"] = len(list(raw.glob("*.gkg.csv")))
-    out["runs"] = runs
-    out["plans"] = {"recent_days_parquet": pq_daily(recent)._jdf.queryExecution().executedPlan().toString()[:3000]}
+        for name, fn in [("full_period_raw_text", lambda: raw_daily(start).toPandas()),
+                         ("full_period_parquet", lambda: pq_daily(start).toPandas()),
+                         ("recent_days_raw_text", lambda: raw_daily(recent).toPandas()),
+                         ("recent_days_parquet", lambda: pq_daily(recent).toPandas())]:
+            print(f"   {name}", flush=True)
+            res[name], runs[name] = timed(spark, name, fn)
+        for name, lo in (("full_period_parquet", start), ("recent_days_parquet", recent)):
+            runs[name]["spark_ui_input_bytes"] = runs[name]["input_bytes"]
+            runs[name]["input_bytes"] = parquet_column_bytes(pq, ["neg", "category"], lo)
+            runs[name]["files_opened"] = sum(1 for f in pq.rglob("*.parquet")
+                                             if date.fromisoformat(f.parent.name.split("=", 1)[1]) >= lo
+                                             and date.fromisoformat(f.parent.name.split("=", 1)[1]) <= end)
+        for name in ("full_period_raw_text", "recent_days_raw_text"):
+            runs[name]["files_opened"] = len(list(raw.glob("*.gkg.csv")))
+        out["runs"] = runs
+        out["plans"] = {"recent_days_parquet": pq_daily(recent)._jdf.queryExecution().executedPlan().toString()[:3000]}
+        spark.stop()
+        sd = res["full_period_parquet"]
+        out["raw_vs_parquet_identical"] = bool(
+            sd[["day", "total_events", "dominant_category"]].reset_index(drop=True).equals(
+                res["full_period_raw_text"][["day", "total_events", "dominant_category"]].reset_index(drop=True)))
+        sd.to_csv(work / "spark_daily.csv", index=False)
+        ckpt.write_text(json.dumps({k: out[k] for k in ("bigquery", "etl", "runs", "plans", "env",
+                                                        "raw_vs_parquet_identical") if k in out}, default=str))
 
     print("4. comparing", flush=True)
-    spark_daily = res["full_period_parquet"]
-    out["raw_vs_parquet_identical"] = bool(
-        spark_daily[["day", "total_events", "dominant_category"]].reset_index(drop=True).equals(
-            res["full_period_raw_text"][["day", "total_events", "dominant_category"]].reset_index(drop=True)))
-    ref = reference.run(f"{raw}/*.gkg.csv", real_files=True)
+    spark_daily = pd.read_csv(work / "spark_daily.csv")
+    reference.slim_copies(raw, work / "slim")        # 4 needed columns, invalid UTF-8 bytes replaced
+    ref = reference.run(f"{work / 'slim'}/*.gkg.csv", slim=True)
     ref = ref[(pd.to_datetime(ref["date"]).dt.date >= start) & (pd.to_datetime(ref["date"]).dt.date <= end)]
     out["vs_duckdb_same_files"] = compare(spark_daily, ref, "duckdb")
     if bq is not None:
@@ -203,7 +222,6 @@ def main(argv=None):
         out["vs_bigquery_by_day"] = m[["date", "total_events_spark", "total_events_bq", "count_diff_pct",
                                        "avg_negative_tone_spark", "avg_negative_tone_bq",
                                        "dominant_category_spark", "dominant_category_bq"]].to_dict("records")
-    spark.stop()
     out["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     RESULTS.mkdir(exist_ok=True)
     (RESULTS / "real_run.json").write_text(json.dumps(out, indent=2, default=str))
