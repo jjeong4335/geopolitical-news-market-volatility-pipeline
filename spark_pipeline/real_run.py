@@ -144,6 +144,8 @@ def main(argv=None):
     ap.add_argument("--base-url", default=BASE)
     ap.add_argument("--feeds", default="english,translation",
                     help="GKG streams to download: english, translation or both (BigQuery holds both)")
+    ap.add_argument("--exclude-missing-in-bq", action="store_true",
+                    help="also compare after dropping the files results/bq_gap.json found missing in BigQuery")
     ap.add_argument("--resume", action="store_true",
                     help="reuse the BigQuery result and Spark measurements saved by an earlier run")
     a = ap.parse_args(argv)
@@ -243,6 +245,24 @@ def main(argv=None):
         out["vs_bigquery_by_day"] = m[["date", "total_events_spark", "total_events_bq", "count_diff_pct",
                                        "avg_negative_tone_spark", "avg_negative_tone_bq",
                                        "dominant_category_spark", "dominant_category_bq"]].to_dict("records")
+    if a.exclude_missing_in_bq and bq is not None:
+        gap = json.loads((RESULTS / "bq_gap.json").read_text())
+        names = {f"{x['stamp']}.{FEEDS[x['feed']]}" for x in gap["files"]["files_missing_in_bigquery"]}
+        kept = sorted(str(f) for f in raw.glob("*.gkg.csv") if f.name not in names)
+        print(f"5. Spark again without the {len(names)} files missing in BigQuery ({len(kept)} files)", flush=True)
+        spark = G.spark_session("gdelt-real-matched", **{"spark.driver.memory": a.driver_memory})
+        spark.sparkContext.setLogLevel("ERROR")
+        arts = G.parse(G.read_raw(spark, kept))
+        sub = G.daily(arts.where((arts["day"] >= str(start)) & (arts["day"] <= str(end)))).toPandas()
+        spark.stop()
+        out["excluded_files"] = sorted(names)
+        out["vs_bigquery_matching_files"] = compare(sub, bq, "bigquery")
+        mm = sub.rename(columns={"day": "date"}).assign(date=lambda d: pd.to_datetime(d["date"]).dt.date) \
+            .merge(bq, on="date", suffixes=("_spark", "_bq"))
+        out["vs_bigquery_matching_files_by_day"] = mm[["date", "total_events_spark", "total_events_bq",
+                                                       "avg_negative_tone_spark", "avg_negative_tone_bq",
+                                                       "dominant_category_spark", "dominant_category_bq"]] \
+            .to_dict("records")
     out["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     RESULTS.mkdir(exist_ok=True)
     (RESULTS / "real_run.json").write_text(json.dumps(out, indent=2, default=str))
@@ -272,8 +292,15 @@ def markdown(o: dict) -> str:
             L.append(f"- **{label}:** {c['days_compared']} days, {c['articles_compared']:,} articles (reference); "
                      f"count mismatches {c['count_mismatches']}, dominant-category mismatches {c['category_mismatches']}, "
                      f"max tone difference {c['max_tone_abs_diff']:.2g}.")
+    if "vs_bigquery_matching_files" in o:
+        c = o["vs_bigquery_matching_files"]
+        L.append(f"- **Spark vs BigQuery, without the {len(o['excluded_files'])} translated files missing from "
+                 f"gkg_partitioned** (see bq_gap.md): {c['days_compared']} days, {c['articles_compared']:,} articles; "
+                 f"count mismatches {c['count_mismatches']}, dominant-category mismatches {c['category_mismatches']}, "
+                 f"max tone difference {c['max_tone_abs_diff']:.2g}.")
     if "vs_bigquery_by_day" in o:
-        L += ["", "| day | Spark articles | BigQuery articles | diff | tone Spark | tone BigQuery |", "|---|---|---|---|---|---|"]
+        L += ["", "All downloaded files vs BigQuery:", "",
+              "| day | Spark articles | BigQuery articles | diff | tone Spark | tone BigQuery |", "|---|---|---|---|---|---|"]
         for x in o["vs_bigquery_by_day"]:
             L.append(f"| {x['date']} | {x['total_events_spark']:,} | {x['total_events_bq']:,} | {x['count_diff_pct']:+.2%} "
                      f"| {x['avg_negative_tone_spark']:.4f} | {x['avg_negative_tone_bq']:.4f} |")
