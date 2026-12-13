@@ -13,7 +13,7 @@ No prediction, no hand-labelled events: every spike date, event name and number 
 | | |
 |---|---|
 | **What** | Daily Geo-Tension Index from 10 years of GDELT news, automatic spike detection and naming, S&P 500 sector reactions, and a cited RAG Q&A that refuses when the data has no answer |
-| **Stack** | BigQuery (GDELT public tables), Python / pandas, PySpark (original pipeline), dbt + Airflow (daily batch), sentence-transformers + FAISS + BM25 (RAG), Gemini / Claude, Streamlit |
+| **Stack** | BigQuery (GDELT public tables), Python / pandas, PySpark 4 (Parquet partitioning, broadcast joins, AQE), dbt + Airflow (daily batch), sentence-transformers + FAISS + BM25 (RAG), Gemini / Claude, Streamlit |
 | **Results** | 45 spike days → 27 events over 3,956 days, none labelled by hand · defense stocks beat the market by +2.15% over 5 trading days after war/conflict events (p < 0.05) · RAG: retrieval hit@5 24/24, answer accuracy 24/24, refusal accuracy 5/5 on generated questions |
 | **Status** | Airflow + dbt daily batch ran on BigQuery for 18 days (2026-11-17 → 12-04): 18/18 DAG runs succeeded, 540/542 dbt tests passed (2 warnings, 0 failures), 5.3 GB billed, dbt matched the pandas pipeline on 8/8 checks. Full log: [docs/run_log.md](docs/run_log.md) |
 
@@ -196,6 +196,44 @@ Run on 2026-11-18 on data through 2026-11-17 (27 events): 29 generated questions
 
 ---
 
+## Spark version: raw GKG files at cluster scale
+
+`spark_pipeline/` is the GDELT stage rewritten for Spark (local or Dataproc), for when the source is the raw GKG 2.1 files rather than the BigQuery public tables. It reproduces `bigquery_daily_index.sql` rule for rule and adds the optimizations below. BigQuery stays the production path.
+
+```
+raw GKG 2.1 text (27 columns, heavy GCAM block)
+  -> parse once: themes -> category, non-US location test, tone filter   (gkg_spark.parse)
+  -> Parquet partitioned by day, only 5 of 27 columns kept               (gkg_spark.etl)
+  -> daily inputs in one aggregation pass                                 (gkg_spark.daily)
+  -> yearly z-score spike days                                            (gkg_spark.spikes)
+  -> event x sector returns with broadcast joins                          (gkg_spark.event_returns)
+```
+
+**Correctness.** `spark_pipeline/validate.py` checks Spark against the BigQuery query's logic run by DuckDB over the same raw files, with the theme regexes read from the `.sql` file itself so the two cannot drift apart. It then checks spike days against `build_history.build_index`, the pandas function production uses. On 1.41 M generated GKG rows (60 days): 60/60 days and 835,964 articles matched, with 0 count and 0 category mismatches, a maximum tone difference of 5e-14, and the same 3 spike days ([`results/validation.json`](spark_pipeline/results/validation.json)). Pass `--bigquery-csv gdelt_daily.csv` to compare with a real BigQuery export for the days both cover.
+
+**Performance** ([`results/benchmark.md`](spark_pipeline/results/benchmark.md), physical plans in [`results/plans.txt`](spark_pipeline/results/plans.txt)). 1.9 GB of raw text, 1.3 M price rows, Spark 4.3 `local[2]`. Every before/after pair is asserted to give identical results.
+
+| Change | Before → after | Found from |
+|---|---|---|
+| One aggregation pass instead of two | 15.8 s → 8.4 s; raw input read 3.7 GB → 1.9 GB | Spark UI showed 2× the file size read: the daily totals and the dominant category were two separate scans of the raw text |
+| Parse once into day-partitioned Parquet (full period) | 8.4 s → 1.5 s; 1.9 GB → 7.0 MB scanned | 27 text columns re-parsed on every query; only 3 are needed |
+| Same, last 7 days (what the daily job reads) | 5.2 s → 0.8 s; 1.9 GB → 1.0 MB scanned | `PartitionFilters` in the plan: only 7 of 60 day folders are opened |
+| Broadcast joins + collect the event table + date pre-filter | 16.0 s → 7.2 s; shuffle write 40.9 MB → 104 KB | Sort-merge joins shuffled the whole price table on both sides |
+| AQE with 200 shuffle partitions | 3.9 s → 0.8 s; 723 tasks → 67 | 200 near-empty reduce tasks per shuffle on a 60-row result |
+
+The one-time ETL costs 17.6 s. One attempt made things worse: broadcast hints plus a lazy broadcast semi-join cut the join's shuffle 400× but ran slower (23 s), because the small event table was re-derived from the price table in several branches of the same plan. Collecting that table (tens of rows) to the driver once fixed it. The data is generated in the real GKG 2.1 layout (`gkg_synth.py`) because the GDELT file server and BigQuery were not reachable from the build environment; on real files the absolute times will differ, but the scan and shuffle reductions come from the plan, not the data.
+
+```bash
+pip install -r spark_pipeline/requirements.txt          # pyspark 4, duckdb; Java 17+
+python -m spark_pipeline.gkg_synth --out data/gkg_raw --days 60 --rows-per-day 20000   # or real GKG files
+python -m spark_pipeline.gkg_spark etl   --raw data/gkg_raw --parquet data/gkg_parquet
+python -m spark_pipeline.validate        --raw data/gkg_raw --parquet data/gkg_parquet
+python -m spark_pipeline.benchmark       --days 60 --rows-per-day 20000
+pytest tests/test_spark_pipeline.py
+```
+
+---
+
 ## Repository
 
 ```
@@ -224,6 +262,8 @@ orchestration/
   bq_io.py                   load/export/reconcile steps dbt can't do
   Dockerfile, docker-compose.yml
 tests/                       pytest (pure helpers, seed sync, DAG structure)
+spark_pipeline/              Spark 4 version of the GDELT stage: ETL to Parquet, daily index, spikes,
+                             broadcast-join returns; validation vs the BigQuery logic; benchmark
 legacy/                      original Spark pipeline (reference only)
 MODEL_CARD.md
 ```

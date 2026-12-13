@@ -1,0 +1,22 @@
+{
+  "vs_duckdb_bigquery_logic": {
+    "reference": "duckdb",
+    "days_spark": 60,
+    "days_reference": 60,
+    "days_compared": 60,
+    "days_only_in_spark": 0,
+    "days_only_in_reference": 0,
+    "count_mismatches": 0,
+    "max_tone_abs_diff": 5.3290705182007514e-14,
+    "category_mismatches": 0,
+    "articles_compared": 835964,
+    "ok": true
+  },
+  "spikes_vs_build_history": {
+    "spike_days_spark": 3,
+    "spike_days_pandas": 3,
+    "ok": true,
+    "only_spark": [],
+    "only_pandas": []
+  }
+}

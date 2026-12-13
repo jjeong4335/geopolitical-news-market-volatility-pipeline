@@ -1,0 +1,28 @@
+name: spark-pipeline
+on:
+  push:
+    paths: ["spark_pipeline/**", "data_collection/**", "tests/test_spark_pipeline.py", ".github/workflows/spark.yml"]
+  pull_request:
+    paths: ["spark_pipeline/**", "data_collection/**", "tests/test_spark_pipeline.py", ".github/workflows/spark.yml"]
+  workflow_dispatch:
+
+jobs:
+  spark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r spark_pipeline/requirements.txt
+      - run: python -m pytest -q tests/test_spark_pipeline.py
+      - name: Generate -> ETL -> validate against the BigQuery logic
+        run: |
+          python -m spark_pipeline.gkg_synth --out data/gkg_raw --days 45 --rows-per-day 3000
+          python -m spark_pipeline.gkg_spark etl --raw data/gkg_raw --parquet data/gkg_parquet
+          python -m spark_pipeline.validate --raw data/gkg_raw --parquet data/gkg_parquet
