@@ -1,0 +1,114 @@
+== last_7_days_parquet ==
+AdaptiveSparkPlan isFinalPlan=false
++- Sort [day#364 ASC NULLS FIRST], true, 0
+   +- Exchange rangepartitioning(day#364 ASC NULLS FIRST, 200), ENSURE_REQUIREMENTS, [plan_id=2054]
+      +- Project [day#364, total_events#373L, avg_negative_tone#375, category#361 AS dominant_category#380, (avg_negative_tone#375 * ln(cast((total_events#373L + 1) as double))) AS geo_tension_raw#381]
+         +- Filter (r#378 = 1)
+            +- Window [row_number() windowspecdefinition(day#364, n#366L DESC NULLS LAST, category#361 ASC NULLS FIRST, specifiedwindowframe(RowFrame, unboundedpreceding$(), currentrow$())) AS r#378], [day#364], [n#366L DESC NULLS LAST, category#361 ASC NULLS FIRST]
+               +- WindowGroupLimit [day#364], [n#366L DESC NULLS LAST, category#361 ASC NULLS FIRST], row_number(), 1, Final
+                  +- Project [day#364, category#361, n#366L, total_events#373L, (_we0#377 / cast(total_events#373L as double)) AS avg_negative_tone#375]
+                     +- Window [sum(n#366L) windowspecdefinition(day#364, specifiedwindowframe(RowFrame, unboundedpreceding$(), unboundedfollowing$())) AS total_events#373L, sum(neg_sum#367) windowspecdefinition(day#364, specifiedwindowframe(RowFrame, unboundedpreceding$(), unboundedfollowing$())) AS _we0#377], [day#364]
+                        +- Sort [day#364 ASC NULLS FIRST, n#366L DESC NULLS LAST, category#361 ASC NULLS FIRST], false, 0
+                           +- Exchange hashpartitioning(day#364, 200), ENSURE_REQUIREMENTS, [plan_id=2024]
+                              +- HashAggregate(keys=[day#364, category#361], functions=[count(1), sum(neg#360)], output=[day#364, category#361, n#366L, neg_sum#367])
+                                 +- Exchange hashpartitioning(day#364, category#361, 200), ENSURE_REQUIREMENTS, [plan_id=2021]
+                                    +- HashAggregate(keys=[day#364, category#361], functions=[partial_count(1), partial_sum(neg#360)], output=[day#364, category#361, count#384L, sum#385])
+                                       +- FileScan parquet [neg#360,category#361,day#364] Batched: true, DataFilters: [], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/tmp/gb/parquet], PartitionFilters: [isnotnull(day#364), (day#364 >= 2024-02-23)], PushedFilters: [], ReadSchema: struct<neg:double,category:string>
+
+
+== event_returns_sort_merge_join ==
+*(33) Sort [peak_day#566 ASC NULLS FIRST, sector#575 ASC NULLS FIRST], true, 0
++- Exchange rangepartitioning(peak_day#566 ASC NULLS FIRST, sector#575 ASC NULLS FIRST, 200), ENSURE_REQUIREMENTS, [plan_id=5246]
+   +- *(32) HashAggregate(keys=[peak_day#566, sector#575], functions=[avg(ret#1194), count(1)], output=[peak_day#566, sector#575, mean_return#1195, tickers#1196L])
+      +- Exchange hashpartitioning(peak_day#566, sector#575, 200), ENSURE_REQUIREMENTS, [plan_id=5223]
+         +- *(31) HashAggregate(keys=[peak_day#566, sector#575], functions=[partial_avg(ret#1194), partial_count(1)], output=[peak_day#566, sector#575, sum#1435, count#1436L, count#1437L])
+            +- *(31) Project [peak_day#566, ret#1194, sector#575]
+               +- *(31) SortMergeJoin [ticker#579], [ticker#576], Inner
+                  :- *(29) Sort [ticker#579 ASC NULLS FIRST], false, 0
+                  :  +- Exchange hashpartitioning(ticker#579, 200), ENSURE_REQUIREMENTS, [plan_id=5193]
+                  :     +- *(28) Project [ticker#579, peak_day#566, ((c1#1187 / c0#1185) - 1.0) AS ret#1194]
+                  :        +- *(28) SortMergeJoin [ticker#579, d1#1178], [ticker#1191, d1#1186], Inner
+                  :           :- *(25) Sort [ticker#579 ASC NULLS FIRST, d1#1178 ASC NULLS FIRST], false, 0
+                  :           :  +- Exchange hashpartitioning(ticker#579, d1#1178, 200), ENSURE_REQUIREMENTS, [plan_id=5161]
+                  :           :     +- *(24) Project [ticker#579, c0#1185, peak_day#566, d1#1178]
+                  :           :        +- *(24) SortMergeJoin [d0#1184], [d0#1172], Inner
+                  :           :           :- *(2) Sort [d0#1184 ASC NULLS FIRST], false, 0
+                  :           :           :  +- Exchange hashpartitioning(d0#1184, 200), ENSURE_REQUIREMENTS, [plan_id=4835]
+                  :           :           :     +- *(1) Filter (isnotnull(d0#1184) AND isnotnull(ticker#579))
+                  :           :           :        +- InMemoryTableScan [ticker#579, d0#1184, c0#1185], [isnotnull(d0#1184), isnotnull(ticker#579)]
+                  :           :           :              +- InMemoryRelation [ticker#579, d0#1184, c0#1185], StorageLevel(disk, memory, deserialized, 1 replicas)
+                  :           :           :                    +- LocalTableScan [ticker#579, date#580, close#581]
+                  :           :           +- *(23) Sort [d0#1172 ASC NULLS FIRST], false, 0
+                  :           :              +- Exchange hashpartitioning(d0#1172, 200), ENSURE_REQUIREMENTS, [plan_id=5136]
+                  :           :                 +- *(22) Project [peak_day#566, d0#1172, d1#1178]
+                  :           :                    +- *(22) SortMergeJoin [(k0#1167 + 5)], [k1#1179], Inner
+                  :           :                       :- *(16) Sort [(k0#1167 + 5) ASC NULLS FIRST], false, 0
+                  :           :                       :  +- Exchange hashpartitioning((k0#1167 + 5), 200), ENSURE_REQUIREMENTS, [plan_id=5065]
+                  :           :                       :     +- *(15) Project [k0#1167, peak_day#566, d0#1172]
+                  :           :                       :        +- *(15) SortMergeJoin [k0#1167], [k0#1173], Inner
+                  :           :                       :           :- *(9) Sort [k0#1167 ASC NULLS FIRST], false, 0
+                  :           :                       :           :  +- Exchange hashpartitioning(k0#1167, 200), ENSURE_REQUIREMENTS, [plan_id=4865]
+                  :           :                       :           :     +- *(8) Filter isnotnull(k0#1167)
+                  :           :                       :           :        +- *(8) HashAggregate(keys=[peak_day#566], functions=[min(k#1165)], output=[peak_day#566, k0#1167])
+                  :           :                       :           :           +- Exchange hashpartitioning(peak_day#566, 200), ENSURE_REQUIREMENTS, [plan_id=4860]
+                  :           :                       :           :              +- *(7) HashAggregate(keys=[peak_day#566], functions=[partial_min(k#1165)], output=[peak_day#566, min#1439])
+                  :           :                       :           :                 +- *(7) Project [peak_day#566, k#1165]
+                  :           :                       :           :                    +- CartesianProduct (date#1189 >= peak_day#566)
+                  :           :                       :           :                       :- LocalTableScan [peak_day#566]
+                  :           :                       :           :                       +- *(6) Filter isnotnull(date#1189)
+                  :           :                       :           :                          +- Window [row_number() windowspecdefinition(date#1189 ASC NULLS FIRST, specifiedwindowframe(RowFrame, unboundedpreceding$(), currentrow$())) AS k#1165], [date#1189 ASC NULLS FIRST]
+                  :           :                       :           :                             +- *(5) Sort [date#1189 ASC NULLS FIRST], false, 0
+                  :           :                       :           :                                +- Exchange SinglePartition, ENSURE_REQUIREMENTS, [plan_id=4847]
+                  :           :                       :           :                                   +- *(4) HashAggregate(keys=[date#1189], functions=[], output=[date#1189])
+                  :           :                       :           :                                      +- Exchange hashpartitioning(date#1189, 200), ENSURE_REQUIREMENTS, [plan_id=4843]
+                  :           :                       :           :                                         +- *(3) HashAggregate(keys=[date#1189], functions=[], output=[date#1189])
+                  :           :                       :           :                                            +- InMemoryTableScan [date#1189]
+                  :           :                       :           :                                                  +- InMemoryRelation [ticker#1188, date#1189, close#1190], StorageLevel(disk, memory, deserialized, 1 replicas)
+                  :           :                       :           :                                                        +- LocalTableScan [ticker#579, date#580, close#581]
+                  :           :                       :           +- *(14) Sort [k0#1173 ASC NULLS FIRST], false, 0
+                  :           :                       :              +- Exchange hashpartitioning(k0#1173, 200), ENSURE_REQUIREMENTS, [plan_id=5043]
+                  :           :                       :                 +- *(13) Project [date#1175 AS d0#1172, k#1177 AS k0#1173]
+                  :           :                       :                    +- *(13) Filter isnotnull(date#1175)
+                  :           :                       :                       +- Window [row_number() windowspecdefinition(date#1175 ASC NULLS FIRST, specifiedwindowframe(RowFrame, unboundedpreceding$(), currentrow$())) AS k#1177], [date#1175 ASC NULLS FIRST]
+                  :           :                       :                          +- *(12) Sort [date#1175 ASC NULLS FIRST], false, 0
+                  :           :                       :                             +- ReusedExchange [date#1175], Exchange SinglePartition, ENSURE_REQUIREMENTS, [plan_id=4847]
+                  :           :                       +- *(21) Sort [k1#1179 ASC NULLS FIRST], false, 0
+                  :           :                          +- ReusedExchange [d1#1178, k1#1179], Exchange hashpartitioning(k0#1173, 200), ENSURE_REQUIREMENTS, [plan_id=5043]
+                  :           +- *(27) Sort [ticker#1191 ASC NULLS FIRST, d1#1186 ASC NULLS FIRST], false, 0
+                  :              +- Exchange hashpartitioning(ticker#1191, d1#1186, 200), ENSURE_REQUIREMENTS, [plan_id=4939]
+                  :                 +- *(26) Filter (isnotnull(ticker#1191) AND isnotnull(d1#1186))
+                  :                    +- InMemoryTableScan [ticker#1191, d1#1186, c1#1187], [isnotnull(ticker#1191), isnotnull(d1#1186)]
+                  :                          +- InMemoryRelation [ticker#1191, d1#1186, c1#1187], StorageLevel(disk, memory, deserialized, 1 replicas)
+                  :                                +- LocalTableScan [ticker#579, date#580, close#581]
+                  +- *(30) Sort [ticker#576 ASC NULLS FIRST], false, 0
+                     +- Exchange hashpartitioning(ticker#576, 200), ENSURE_REQUIREMENTS, [plan_id=4810]
+                        +- LocalTableScan [sector#575, ticker#576]
+
+
+== event_returns_broadcast_join ==
+*(4) Sort [peak_day#2141 ASC NULLS FIRST, sector#575 ASC NULLS FIRST], true, 0
++- Exchange rangepartitioning(peak_day#2141 ASC NULLS FIRST, sector#575 ASC NULLS FIRST, 200), ENSURE_REQUIREMENTS, [plan_id=6106]
+   +- *(3) HashAggregate(keys=[peak_day#2141, sector#575], functions=[avg(ret#2151), count(1)], output=[peak_day#2141, sector#575, mean_return#2152, tickers#2153L])
+      +- Exchange hashpartitioning(peak_day#2141, sector#575, 200), ENSURE_REQUIREMENTS, [plan_id=6102]
+         +- *(2) HashAggregate(keys=[peak_day#2141, sector#575], functions=[partial_avg(ret#2151), partial_count(1)], output=[peak_day#2141, sector#575, sum#2257, count#2258L, count#2259L])
+            +- *(2) Project [peak_day#2141, ret#2151, sector#575]
+               +- *(2) BroadcastHashJoin [ticker#579], [ticker#576], Inner, BuildRight, false, false
+                  :- *(2) Project [ticker#579, peak_day#2141, ((c1#2147 / c0#2145) - 1.0) AS ret#2151]
+                  :  +- *(2) BroadcastHashJoin [ticker#579, d1#2143], [ticker#2148, d1#2146], Inner, BuildRight, false, false
+                  :     :- *(2) Project [ticker#579, c0#2145, peak_day#2141, d1#2143]
+                  :     :  +- *(2) BroadcastHashJoin [d0#2144], [d0#2142], Inner, BuildRight, false, false
+                  :     :     :- *(2) Project [ticker#579, date#580 AS d0#2144, close#581 AS c0#2145]
+                  :     :     :  +- *(2) Filter ((date#580 IN (2024-01-22,2024-01-26,2024-01-29,2024-02-02,2024-02-26,2024-03-04) AND isnotnull(date#580)) AND isnotnull(ticker#579))
+                  :     :     :     +- InMemoryTableScan [close#581, date#580, ticker#579], [date#580 IN (2024-01-22,2024-01-26,2024-01-29,2024-02-02,2024-02-26,2024-03-04), isnotnull(date#580), isnotnull(ticker#579)]
+                  :     :     :           +- InMemoryRelation [ticker#579, date#580, close#581], StorageLevel(disk, memory, deserialized, 1 replicas)
+                  :     :     :                 +- LocalTableScan [ticker#579, date#580, close#581]
+                  :     :     +- BroadcastExchange HashedRelationBroadcastMode(List(input[1, date, true]),false), [plan_id=6063]
+                  :     :        +- LocalTableScan [peak_day#2141, d0#2142, d1#2143]
+                  :     +- BroadcastExchange HashedRelationBroadcastMode(List(input[0, string, true], input[1, date, true]),false), [plan_id=6093]
+                  :        +- *(1) Project [ticker#2148, date#2149 AS d1#2146, close#2150 AS c1#2147]
+                  :           +- *(1) Filter ((date#2149 IN (2024-01-22,2024-01-26,2024-01-29,2024-02-02,2024-02-26,2024-03-04) AND isnotnull(ticker#2148)) AND isnotnull(date#2149))
+                  :              +- InMemoryTableScan [close#2150, date#2149, ticker#2148], [date#2149 IN (2024-01-22,2024-01-26,2024-01-29,2024-02-02,2024-02-26,2024-03-04), isnotnull(ticker#2148), isnotnull(date#2149)]
+                  :                    +- InMemoryRelation [ticker#2148, date#2149, close#2150], StorageLevel(disk, memory, deserialized, 1 replicas)
+                  :                          +- LocalTableScan [ticker#579, date#580, close#581]
+                  +- BroadcastExchange HashedRelationBroadcastMode(List(input[1, string, true]),false), [plan_id=6071]
+                     +- LocalTableScan [sector#575, ticker#576]

@@ -15,3 +15,9 @@ dbt/dbt_packages/
 dbt/logs/
 orchestration/.env
 logs/
+
+# Spark pipeline working data (spark_pipeline/)
+data/gkg_raw/
+data/gkg_parquet/
+data/spark_daily.csv
+spark-warehouse/

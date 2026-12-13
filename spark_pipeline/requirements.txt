@@ -1,0 +1,6 @@
+# Spark version of the GDELT stage (spark_pipeline/). Java 17+ required.
+pyspark>=4.0         # Spark 4 (ANSI mode on; uses try_to_date)
+duckdb>=1.1          # reference implementation of the BigQuery query, for validation
+pandas>=2,<3         # PySpark does not support pandas 3 yet
+pyarrow
+pytest
