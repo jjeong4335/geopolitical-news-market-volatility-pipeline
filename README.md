@@ -13,7 +13,7 @@ No prediction, no hand-labelled events: every spike date, event name and number 
 | | |
 |---|---|
 | **What** | Daily Geo-Tension Index from 10 years of GDELT news, automatic spike detection and naming, S&P 500 sector reactions, and a cited RAG Q&A that refuses when the data has no answer |
-| **Stack** | BigQuery (GDELT public tables), Python / pandas, PySpark 4 (Parquet partitioning, broadcast joins, AQE), dbt + Airflow (daily batch), sentence-transformers + FAISS + BM25 (RAG), Gemini / Claude, Streamlit |
+| **Stack** | BigQuery (GDELT public tables), Python / pandas, PySpark 4 (Parquet partitioning, broadcast joins, AQE; validated against BigQuery on a week of real GKG files), dbt + Airflow (daily batch), sentence-transformers + FAISS + BM25 (RAG), Gemini / Claude, Streamlit |
 | **Results** | 45 spike days → 27 events over 3,956 days, none labelled by hand · defense stocks beat the market by +2.15% over 5 trading days after war/conflict events (p < 0.05) · RAG: retrieval hit@5 24/24, answer accuracy 24/24, refusal accuracy 5/5 on generated questions |
 | **Status** | Airflow + dbt daily batch ran on BigQuery for 18 days (2026-11-17 → 12-04): 18/18 DAG runs succeeded, 540/542 dbt tests passed (2 warnings, 0 failures), 5.3 GB billed, dbt matched the pandas pipeline on 8/8 checks. Full log: [docs/run_log.md](docs/run_log.md) |
 
@@ -208,6 +208,34 @@ raw GKG 2.1 text (27 columns, heavy GCAM block)
   -> yearly z-score spike days                                            (gkg_spark.spikes)
   -> event x sector returns with broadcast joins                          (gkg_spark.event_returns)
 ```
+
+### On real GDELT data: 2026-11-01 to 2026-11-07
+
+`spark_pipeline/real_run.py` downloaded all 1,344 fifteen-minute GKG files for the week (672 English, 672 machine-translated; 26.3 GB of raw text), processed them with Spark 4.3 on a MacBook (local mode), and ran the production BigQuery query on `gdelt-bq.gdeltv2.gkg_partitioned` for the same days (1.7 GB scanned). Full output: [`results/real_run.md`](spark_pipeline/results/real_run.md).
+
+**Correctness against BigQuery.**
+- The first comparison was off by about 65%: the script had downloaded only the English stream, while BigQuery holds both streams. With the translated stream added, Spark counted about 10% *more* articles than BigQuery every day.
+- `spark_pipeline/diagnose_bq_gap.py` counted every record, before any filter, in each of the 1,344 files on both sides ([`results/bq_gap.md`](spark_pipeline/results/bq_gap.md)). The 672 English files match exactly. 87 of the 672 translated files (13%) are absent from `gkg_partitioned`; every other file has identical counts.
+- Dropping those 87 files, Spark and BigQuery agree on all 7 days: 418,541 articles, 0 count mismatches, 0 dominant-category mismatches, maximum difference in mean negative tone 1.1e-14. On the full download, Spark also matches the same SQL run by DuckDB over the same files (463,874 articles, 0 mismatches).
+- Consequence for the production index: the BigQuery-based Geo-Tension Index undercounts translated (non-English) coverage on days with missing files. Counting from the raw files avoids that.
+
+**Partition pruning, measured on the real files:**
+
+| query | raw GKG text | day-partitioned Parquet |
+|---|---|---|
+| whole week | 53.6 s, 26.3 GB read, 1,344 files | 0.9 s, 2.1 MB read, 7 files |
+| last 2 days | 24.5 s, 26.3 GB read, 1,344 files | 0.5 s, 0.55 MB read, 2 files |
+
+The one-time ETL from raw text to Parquet took 53.8 s and produced 33 MB. Raw-text and Parquet paths give identical daily results.
+
+```bash
+pip install -r spark_pipeline/requirements.txt            # pyspark 4, duckdb, google-cloud-bigquery; Java 17+
+python -m spark_pipeline.real_run --start 2026-11-01 --days 7 --recent-days 2 --project <gcp-project>
+python -m spark_pipeline.diagnose_bq_gap --start 2026-11-01 --days 7 --project <gcp-project>
+python -m spark_pipeline.real_run ... --resume --exclude-missing-in-bq    # re-compare on the files BigQuery holds
+```
+
+### On generated data (larger before/after experiments)
 
 **Correctness.** `spark_pipeline/validate.py` checks Spark against the BigQuery query's logic run by DuckDB over the same raw files, with the theme regexes read from the `.sql` file itself so the two cannot drift apart. It then checks spike days against `build_history.build_index`, the pandas function production uses. On 1.41 M generated GKG rows (60 days): 60/60 days and 835,964 articles matched, with 0 count and 0 category mismatches, a maximum tone difference of 5e-14, and the same 3 spike days ([`results/validation.json`](spark_pipeline/results/validation.json)). Pass `--bigquery-csv gdelt_daily.csv` to compare with a real BigQuery export for the days both cover.
 

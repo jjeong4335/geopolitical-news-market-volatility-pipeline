@@ -43,7 +43,7 @@ def spark_session(app: str = "gdelt-geo-tension", **conf) -> SparkSession:
     return b.getOrCreate()
 
 
-def read_raw(spark: SparkSession, path: str) -> DataFrame:
+def read_raw(spark: SparkSession, path: "str | list[str]") -> DataFrame:
     """Tab-separated, no header, no quoting (GKG fields contain quotes and commas)."""
     return spark.read.csv(path, sep="\t", schema=RAW_SCHEMA, quote="", escape="", mode="PERMISSIVE")
 

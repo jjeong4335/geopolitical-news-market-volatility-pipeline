@@ -20,13 +20,20 @@ def bigquery_categories() -> list[tuple[str, str]]:
     return [(cat, rx) for rx, cat in found]
 
 
-def daily_sql(raw_glob: str) -> str:
+def daily_sql(raw_glob: str, slim: bool = False) -> str:
+    # slim=True: input written by slim_copies() -- only the four columns the query uses
+    if slim:
+        cols = "{'column01': 'VARCHAR', 'column07': 'VARCHAR', 'column09': 'VARCHAR', 'column15': 'VARCHAR'}"
+        extra = ", max_line_size=16000000"
+    else:
+        cols = "{" + ", ".join(f"'column{i:02d}': 'VARCHAR'" for i in range(27)) + "}"
+        extra = ""
     cases = "\n".join(f"      WHEN regexp_matches(themes, '{rx}') THEN '{cat}'" for cat, rx in bigquery_categories())
     return f"""
 WITH src AS (
   SELECT column01 AS dt, column07 AS themes, column09 AS locations, column15 AS tone
-  FROM read_csv('{raw_glob}', delim='\\t', header=false, quote='', escape='', all_varchar=true,
-                columns={{{", ".join(f"'column{i:02d}': 'VARCHAR'" for i in range(27))}}})
+  FROM read_csv('{raw_glob}', delim='\\t', header=false, quote='', escape='', all_varchar=true{extra},
+                columns={cols})
 ),
 raw_rows AS (
   SELECT
@@ -58,7 +65,31 @@ ORDER BY date
 """
 
 
-def run(raw_glob: str):
+def slim_copies(raw_dir, out_dir) -> int:
+    """Real GKG files: keep only DATE, Themes, Locations and V2Tone (columns 1, 7, 9, 15), decoding
+    bytes that are not valid UTF-8 with a replacement character. DuckDB refuses such files outright,
+    and those bytes only occur in free-text fields the query never reads. Splitting on tabs is exactly
+    how both Spark and BigQuery read these unquoted files. Returns the number of rows written."""
+    from pathlib import Path
+
+    raw_dir, out_dir = Path(raw_dir), Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for f in sorted(raw_dir.glob("*.gkg.csv")):
+        dst = out_dir / f.name
+        if dst.exists() and dst.stat().st_size > 0:
+            continue
+        with open(f, "rb") as src, open(str(dst) + ".part", "w", encoding="utf-8") as w:
+            for line in src:
+                c = line.rstrip(b"\r\n").decode("utf-8", errors="replace").split("\t")
+                c += [""] * (27 - len(c))
+                w.write("\t".join((c[1], c[7], c[9], c[15])) + "\n")
+                n += 1
+        Path(str(dst) + ".part").rename(dst)
+    return n
+
+
+def run(raw_glob: str, slim: bool = False):
     import duckdb
 
-    return duckdb.sql(daily_sql(raw_glob)).df()
+    return duckdb.sql(daily_sql(raw_glob, slim)).df()
