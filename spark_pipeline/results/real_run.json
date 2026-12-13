@@ -1,0 +1,378 @@
+{
+  "range": [
+    "2026-11-01",
+    "2026-11-07"
+  ],
+  "recent_window": [
+    "2026-11-06",
+    "2026-11-07"
+  ],
+  "started": "2026-12-13T18:57:36+00:00",
+  "env": {
+    "python": "3.12.16",
+    "machine": "macOS-27.2.1-arm64-arm-64bit",
+    "spark": "4.3.0"
+  },
+  "download": {
+    "feeds": {
+      "english": {
+        "files_expected": 672,
+        "files_present": 672,
+        "missing_or_failed": {},
+        "raw_bytes": 9223034979
+      },
+      "translation": {
+        "files_expected": 672,
+        "files_present": 672,
+        "missing_or_failed": {},
+        "raw_bytes": 17096060844
+      }
+    },
+    "files_expected": 1344,
+    "files_present": 1344,
+    "raw_bytes": 26319095823,
+    "missing_or_failed": {},
+    "seconds": 0.1
+  },
+  "bigquery": {
+    "project": "triple-baton-448818-h7",
+    "job_id": "ce0be723-1280-482a-8d48-6646b4589da5",
+    "dry_run_bytes": 1685054432,
+    "bytes_processed": 1685054432,
+    "bytes_billed": 1685061632,
+    "seconds": 3.1,
+    "partitions": [
+      "2026-10-31",
+      "2026-11-08"
+    ]
+  },
+  "etl": {
+    "seconds": 53.84,
+    "jobs": 2,
+    "stages": 2,
+    "tasks": 322,
+    "input_bytes": 26319095823,
+    "shuffle_write_bytes": 43666126,
+    "shuffle_read_bytes": 43666126,
+    "executor_run_ms": 382938,
+    "parquet_bytes": 32994890
+  },
+  "runs": {
+    "full_period_raw_text": {
+      "seconds": 53.64,
+      "jobs": 5,
+      "stages": 5,
+      "tasks": 262,
+      "input_bytes": 26319095823,
+      "shuffle_write_bytes": 553199,
+      "shuffle_read_bytes": 555621,
+      "executor_run_ms": 409272,
+      "files_opened": 1344
+    },
+    "full_period_parquet": {
+      "seconds": 0.92,
+      "jobs": 6,
+      "stages": 6,
+      "tasks": 12,
+      "input_bytes": 2111133,
+      "shuffle_write_bytes": 7753,
+      "shuffle_read_bytes": 10176,
+      "executor_run_ms": 1944,
+      "spark_ui_input_bytes": 40728,
+      "files_opened": 7
+    },
+    "recent_days_raw_text": {
+      "seconds": 24.46,
+      "jobs": 5,
+      "stages": 5,
+      "tasks": 262,
+      "input_bytes": 26319095823,
+      "shuffle_write_bytes": 150689,
+      "shuffle_read_bytes": 151380,
+      "executor_run_ms": 185558,
+      "files_opened": 1344
+    },
+    "recent_days_parquet": {
+      "seconds": 0.47,
+      "jobs": 6,
+      "stages": 6,
+      "tasks": 8,
+      "input_bytes": 551064,
+      "shuffle_write_bytes": 2175,
+      "shuffle_read_bytes": 2866,
+      "executor_run_ms": 86,
+      "spark_ui_input_bytes": 18310,
+      "files_opened": 2
+    }
+  },
+  "plans": {
+    "recent_days_parquet": "AdaptiveSparkPlan isFinalPlan=false\n+- Sort [day#251 ASC NULLS FIRST], true, 0\n   +- Exchange rangepartitioning(day#251 ASC NULLS FIRST, 200), ENSURE_REQUIREMENTS, [plan_id=1613]\n      +- Project [day#251, total_events#260L, avg_negative_tone#262, category#248 AS dominant_category#267, (avg_negative_tone#262 * ln(cast((total_events#260L + 1) as double))) AS geo_tension_raw#268]\n         +- Filter (r#265 = 1)\n            +- Window [row_number() windowspecdefinition(day#251, n#253L DESC NULLS LAST, category#248 ASC NULLS FIRST, specifiedwindowframe(RowFrame, unboundedpreceding$(), currentrow$())) AS r#265], [day#251], [n#253L DESC NULLS LAST, category#248 ASC NULLS FIRST]\n               +- WindowGroupLimit [day#251], [n#253L DESC NULLS LAST, category#248 ASC NULLS FIRST], row_number(), 1, Final\n                  +- Project [day#251, category#248, n#253L, total_events#260L, (_we0#264 / cast(total_events#260L as double)) AS avg_negative_tone#262]\n                     +- Window [sum(n#253L) windowspecdefinition(day#251, specifiedwindowframe(RowFrame, unboundedpreceding$(), unboundedfollowing$())) AS total_events#260L, sum(neg_sum#254) windowspecdefinition(day#251, specifiedwindowframe(RowFrame, unboundedpreceding$(), unboundedfollowing$())) AS _we0#264], [day#251]\n                        +- Sort [day#251 ASC NULLS FIRST, n#253L DESC NULLS LAST, category#248 ASC NULLS FIRST], false, 0\n                           +- Exchange hashpartitioning(day#251, 200), ENSURE_REQUIREMENTS, [plan_id=1583]\n                              +- HashAggregate(keys=[day#251, category#248], functions=[count(1), sum(neg#247)], output=[day#251, category#248, n#253L, neg_sum#254])\n                                 +- Exchange hashpartitioning(day#251, category#248, 200), ENSURE_REQUIREMENTS, [plan_id=1580]\n                                    +- HashAggregate(keys=[day#251, category#248], functions=[partial_count(1), partial_sum(neg#247)], output=[day#251, category#248, count#271L, sum#272])\n                                       +- FileScan parquet [neg#247,category#248,day#251] Batched: true, DataFilters: [], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/jonghyun/gdelt_real/parquet], PartitionFilters: [isnotnull(day#251), (day#251 >= 2026-11-01), (day#251 <= 2026-11-07), (day#251 >= 2026-11-06)], PushedFilters: [], ReadSchema: struct<neg:double,category:string>\n"
+  },
+  "raw_vs_parquet_identical": true,
+  "vs_duckdb_same_files": {
+    "reference": "duckdb",
+    "days_spark": 7,
+    "days_reference": 7,
+    "days_compared": 7,
+    "days_only_in_spark": 0,
+    "days_only_in_reference": 0,
+    "count_mismatches": 0,
+    "max_tone_abs_diff": 1.1191048088221578e-13,
+    "category_mismatches": 0,
+    "articles_compared": 463874,
+    "ok": true
+  },
+  "vs_bigquery": {
+    "reference": "bigquery",
+    "days_spark": 7,
+    "days_reference": 7,
+    "days_compared": 7,
+    "days_only_in_spark": 0,
+    "days_only_in_reference": 0,
+    "count_mismatches": 7,
+    "max_tone_abs_diff": 0.028588046144144563,
+    "category_mismatches": 0,
+    "articles_compared": 418541,
+    "ok": false
+  },
+  "vs_bigquery_by_day": [
+    {
+      "date": "2026-11-01",
+      "total_events_spark": 44129,
+      "total_events_bq": 39979,
+      "count_diff_pct": 0.10380449736111452,
+      "avg_negative_tone_spark": 5.313599536143246,
+      "avg_negative_tone_bq": 5.290753290986425,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-02",
+      "total_events_spark": 68856,
+      "total_events_bq": 62137,
+      "count_diff_pct": 0.10813203083509015,
+      "avg_negative_tone_spark": 4.94330785833189,
+      "avg_negative_tone_bq": 4.925851320332221,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-03",
+      "total_events_spark": 74449,
+      "total_events_bq": 66793,
+      "count_diff_pct": 0.11462278981330387,
+      "avg_negative_tone_spark": 4.795763308587001,
+      "avg_negative_tone_bq": 4.782803834844493,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-04",
+      "total_events_spark": 78193,
+      "total_events_bq": 71428,
+      "count_diff_pct": 0.09471075768606152,
+      "avg_negative_tone_spark": 4.649444375409511,
+      "avg_negative_tone_bq": 4.629710110564788,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-05",
+      "total_events_spark": 79841,
+      "total_events_bq": 71369,
+      "count_diff_pct": 0.1187070016393672,
+      "avg_negative_tone_spark": 4.837127659330548,
+      "avg_negative_tone_bq": 4.8085396131864035,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-06",
+      "total_events_spark": 69685,
+      "total_events_bq": 62934,
+      "count_diff_pct": 0.10727110941621376,
+      "avg_negative_tone_spark": 4.882185138582178,
+      "avg_negative_tone_bq": 4.867576659759315,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-07",
+      "total_events_spark": 48721,
+      "total_events_bq": 43901,
+      "count_diff_pct": 0.1097924876426506,
+      "avg_negative_tone_spark": 5.089746989901144,
+      "avg_negative_tone_bq": 5.085165014991528,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    }
+  ],
+  "excluded_files": [
+    "20261101000000.translation.gkg.csv",
+    "20261101074500.translation.gkg.csv",
+    "20261101091500.translation.gkg.csv",
+    "20261101124500.translation.gkg.csv",
+    "20261101134500.translation.gkg.csv",
+    "20261101141500.translation.gkg.csv",
+    "20261101171500.translation.gkg.csv",
+    "20261101183000.translation.gkg.csv",
+    "20261101191500.translation.gkg.csv",
+    "20261101220000.translation.gkg.csv",
+    "20261101233000.translation.gkg.csv",
+    "20261101234500.translation.gkg.csv",
+    "20261102043000.translation.gkg.csv",
+    "20261102071500.translation.gkg.csv",
+    "20261102091500.translation.gkg.csv",
+    "20261102093000.translation.gkg.csv",
+    "20261102114500.translation.gkg.csv",
+    "20261102140000.translation.gkg.csv",
+    "20261102141500.translation.gkg.csv",
+    "20261102154500.translation.gkg.csv",
+    "20261102183000.translation.gkg.csv",
+    "20261102191500.translation.gkg.csv",
+    "20261102230000.translation.gkg.csv",
+    "20261102234500.translation.gkg.csv",
+    "20261103034500.translation.gkg.csv",
+    "20261103071500.translation.gkg.csv",
+    "20261103084500.translation.gkg.csv",
+    "20261103093000.translation.gkg.csv",
+    "20261103114500.translation.gkg.csv",
+    "20261103131500.translation.gkg.csv",
+    "20261103140000.translation.gkg.csv",
+    "20261103154500.translation.gkg.csv",
+    "20261103180000.translation.gkg.csv",
+    "20261103184500.translation.gkg.csv",
+    "20261103191500.translation.gkg.csv",
+    "20261103224500.translation.gkg.csv",
+    "20261103230000.translation.gkg.csv",
+    "20261104071500.translation.gkg.csv",
+    "20261104081500.translation.gkg.csv",
+    "20261104090000.translation.gkg.csv",
+    "20261104114500.translation.gkg.csv",
+    "20261104124500.translation.gkg.csv",
+    "20261104140000.translation.gkg.csv",
+    "20261104154500.translation.gkg.csv",
+    "20261104173000.translation.gkg.csv",
+    "20261104190000.translation.gkg.csv",
+    "20261104191500.translation.gkg.csv",
+    "20261104221500.translation.gkg.csv",
+    "20261105000000.translation.gkg.csv",
+    "20261105013000.translation.gkg.csv",
+    "20261105080000.translation.gkg.csv",
+    "20261105084500.translation.gkg.csv",
+    "20261105091500.translation.gkg.csv",
+    "20261105124500.translation.gkg.csv",
+    "20261105130000.translation.gkg.csv",
+    "20261105141500.translation.gkg.csv",
+    "20261105161500.translation.gkg.csv",
+    "20261105180000.translation.gkg.csv",
+    "20261105184500.translation.gkg.csv",
+    "20261105191500.translation.gkg.csv",
+    "20261105223000.translation.gkg.csv",
+    "20261105230000.translation.gkg.csv",
+    "20261106020000.translation.gkg.csv",
+    "20261106034500.translation.gkg.csv",
+    "20261106054500.translation.gkg.csv",
+    "20261106084500.translation.gkg.csv",
+    "20261106094500.translation.gkg.csv",
+    "20261106131500.translation.gkg.csv",
+    "20261106141500.translation.gkg.csv",
+    "20261106161500.translation.gkg.csv",
+    "20261106180000.translation.gkg.csv",
+    "20261106184500.translation.gkg.csv",
+    "20261106191500.translation.gkg.csv",
+    "20261106213000.translation.gkg.csv",
+    "20261106224500.translation.gkg.csv",
+    "20261107034500.translation.gkg.csv",
+    "20261107071500.translation.gkg.csv",
+    "20261107081500.translation.gkg.csv",
+    "20261107100000.translation.gkg.csv",
+    "20261107110000.translation.gkg.csv",
+    "20261107130000.translation.gkg.csv",
+    "20261107143000.translation.gkg.csv",
+    "20261107150000.translation.gkg.csv",
+    "20261107180000.translation.gkg.csv",
+    "20261107191500.translation.gkg.csv",
+    "20261107230000.translation.gkg.csv",
+    "20261107234500.translation.gkg.csv"
+  ],
+  "vs_bigquery_matching_files": {
+    "reference": "bigquery",
+    "days_spark": 7,
+    "days_reference": 7,
+    "days_compared": 7,
+    "days_only_in_spark": 0,
+    "days_only_in_reference": 0,
+    "count_mismatches": 0,
+    "max_tone_abs_diff": 1.0658141036401503e-14,
+    "category_mismatches": 0,
+    "articles_compared": 418541,
+    "ok": true
+  },
+  "vs_bigquery_matching_files_by_day": [
+    {
+      "date": "2026-11-01",
+      "total_events_spark": 39979,
+      "total_events_bq": 39979,
+      "avg_negative_tone_spark": 5.290753290986421,
+      "avg_negative_tone_bq": 5.290753290986425,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-02",
+      "total_events_spark": 62137,
+      "total_events_bq": 62137,
+      "avg_negative_tone_spark": 4.925851320332226,
+      "avg_negative_tone_bq": 4.925851320332221,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-03",
+      "total_events_spark": 66793,
+      "total_events_bq": 66793,
+      "avg_negative_tone_spark": 4.782803834844503,
+      "avg_negative_tone_bq": 4.782803834844493,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-04",
+      "total_events_spark": 71428,
+      "total_events_bq": 71428,
+      "avg_negative_tone_spark": 4.629710110564778,
+      "avg_negative_tone_bq": 4.629710110564788,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-05",
+      "total_events_spark": 71369,
+      "total_events_bq": 71369,
+      "avg_negative_tone_spark": 4.808539613186405,
+      "avg_negative_tone_bq": 4.8085396131864035,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-06",
+      "total_events_spark": 62934,
+      "total_events_bq": 62934,
+      "avg_negative_tone_spark": 4.86757665975932,
+      "avg_negative_tone_bq": 4.867576659759315,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    },
+    {
+      "date": "2026-11-07",
+      "total_events_spark": 43901,
+      "total_events_bq": 43901,
+      "avg_negative_tone_spark": 5.085165014991531,
+      "avg_negative_tone_bq": 5.085165014991528,
+      "dominant_category_spark": "CONFLICT",
+      "dominant_category_bq": "CONFLICT"
+    }
+  ],
+  "finished": "2026-12-13T18:58:46+00:00"
+}
